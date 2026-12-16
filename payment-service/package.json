@@ -1,0 +1,15 @@
+{
+  "name": "payment-service",
+  "version": "1.0.0",
+  "description": "Simulated payment service instrumented with the Elastic APM Node.js agent",
+  "main": "index.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "elastic-apm-node": "^4.19.0",
+    "express": "^4.21.2"
+  }
+}
