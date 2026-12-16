@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Shellcheck
+        run: shellcheck scripts/check.sh
+      - name: Validate docker-compose.yml
+        run: docker compose config -q
+
+  build-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Build the Spring Boot jar
+        run: mvn -B -f app/pom.xml package
+
+  integration:
+    # Starts the whole stack on the runner and waits until check.sh passes
+    needs: [lint, build-app]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Raise vm.max_map_count for Elasticsearch
+        run: sudo sysctl -w vm.max_map_count=262144
+      - name: Start the lab
+        run: docker compose up -d --build
+      - name: Wait for services and APM data (up to 10 minutes)
+        run: |
+          for attempt in $(seq 1 40); do
+            echo "--- attempt $attempt"
+            if bash scripts/check.sh; then exit 0; fi
+            sleep 15
+          done
+          exit 1
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs --tail 200
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
