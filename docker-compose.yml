@@ -1,0 +1,81 @@
+name: elastic-apm-lab
+
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION}
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false          # lab only, see README "Security"
+      - ES_JAVA_OPTS=-Xms${ES_HEAP} -Xmx${ES_HEAP}
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION}
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+
+  apm-server:
+    image: docker.elastic.co/apm/apm-server:${ELASTIC_VERSION}
+    command: >
+      apm-server -e
+        -E apm-server.host=0.0.0.0:8200
+        -E output.elasticsearch.hosts=["http://elasticsearch:9200"]
+        -E strict.perms=false
+    ports:
+      - "8200:8200"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  app:
+    build: ./app
+    environment:
+      - ELASTIC_APM_SERVICE_NAME=apm-lab-app
+      - ELASTIC_APM_SERVER_URL=http://apm-server:8200
+      - ELASTIC_APM_ENVIRONMENT=lab
+      - ELASTIC_APM_APPLICATION_PACKAGES=dev.konsbour.apmlab
+      - ELASTIC_APM_TRANSACTION_SAMPLE_RATE=1.0
+    ports:
+      - "8080:8080"
+    depends_on:
+      - apm-server
+
+  traffic:
+    image: curlimages/curl:latest
+    # Calls every endpoint in a loop so Kibana has data to show
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sleep 20
+        while true; do
+          curl -s -o /dev/null http://app:8080/api/hello
+          curl -s -o /dev/null http://app:8080/api/slow
+          curl -s -o /dev/null http://app:8080/api/fail
+          curl -s -o /dev/null http://app:8080/api/orders/$$RANDOM
+          sleep 2
+        done
+    depends_on:
+      - app
+
+volumes:
+  esdata:
