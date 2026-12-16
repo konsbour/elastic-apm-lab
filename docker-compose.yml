@@ -36,11 +36,15 @@ services:
 
   apm-server:
     image: docker.elastic.co/apm/apm-server:${ELASTIC_VERSION}
-    command: >
-      apm-server -e
-        -E apm-server.host=0.0.0.0:8200
-        -E output.elasticsearch.hosts=["http://elasticsearch:9200"]
-        -E strict.perms=false
+    # The image entrypoint already runs apm-server; these are only its flags
+    command:
+      - "-e"
+      - "-E"
+      - "apm-server.host=0.0.0.0:8200"
+      - "-E"
+      - 'output.elasticsearch.hosts=["http://elasticsearch:9200"]'
+      - "-E"
+      - "strict.perms=false"
     ports:
       - "8200:8200"
     depends_on:
