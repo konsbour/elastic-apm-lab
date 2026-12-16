@@ -1,0 +1,4 @@
+app/target/
+*.log
+.idea/
+.vscode/
