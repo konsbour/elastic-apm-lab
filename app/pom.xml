@@ -15,7 +15,7 @@
   <artifactId>apm-lab-app</artifactId>
   <version>1.0.0</version>
   <name>apm-lab-app</name>
-  <description>Small Spring Boot service instrumented with the Elastic APM Java agent</description>
+  <description>order-service: Spring Boot service instrumented with the Elastic APM Java agent</description>
 
   <properties>
     <java.version>21</java.version>
