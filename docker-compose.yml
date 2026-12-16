@@ -51,35 +51,89 @@ services:
       elasticsearch:
         condition: service_healthy
 
-  app:
+  postgres:
+    image: postgres:17
+    environment:
+      - POSTGRES_USER=inventory
+      - POSTGRES_PASSWORD=inventory        # lab only
+      - POSTGRES_DB=inventory
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inventory -d inventory"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Java / Spring Boot: entry point of the checkout flow
+  order-service:
     build: ./app
     environment:
-      - ELASTIC_APM_SERVICE_NAME=apm-lab-app
+      - ELASTIC_APM_SERVICE_NAME=order-service
       - ELASTIC_APM_SERVER_URL=http://apm-server:8200
       - ELASTIC_APM_ENVIRONMENT=lab
       - ELASTIC_APM_APPLICATION_PACKAGES=dev.konsbour.apmlab
       - ELASTIC_APM_TRANSACTION_SAMPLE_RATE=1.0
+      - INVENTORY_URL=http://inventory-service:5000
+      - PAYMENT_URL=http://payment-service:3000
     ports:
       - "8080:8080"
+    depends_on:
+      - apm-server
+      - inventory-service
+      - payment-service
+
+  # Python / Flask + PostgreSQL: stock lookups and reservations
+  inventory-service:
+    build: ./inventory-service
+    environment:
+      - ELASTIC_APM_SERVICE_NAME=inventory-service
+      - ELASTIC_APM_SERVER_URL=http://apm-server:8200
+      - ELASTIC_APM_ENVIRONMENT=lab
+      - DATABASE_URL=postgresql://inventory:inventory@postgres:5432/inventory
+      - SLOW_QUERY_RATE=0.1
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      apm-server:
+        condition: service_started
+
+  # Node.js / Express: simulated card payments
+  payment-service:
+    build: ./payment-service
+    environment:
+      - ELASTIC_APM_SERVICE_NAME=payment-service
+      - ELASTIC_APM_SERVER_URL=http://apm-server:8200
+      - ELASTIC_APM_ENVIRONMENT=lab
+      - PAYMENT_FAILURE_RATE=0.1
+    ports:
+      - "3000:3000"
     depends_on:
       - apm-server
 
   traffic:
     image: curlimages/curl:latest
-    # Calls every endpoint in a loop so Kibana has data to show
+    # Calls the endpoints in a loop so Kibana has data to show
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        sleep 20
+        sleep 30
         while true; do
-          curl -s -o /dev/null http://app:8080/api/hello
-          curl -s -o /dev/null http://app:8080/api/slow
-          curl -s -o /dev/null http://app:8080/api/fail
-          curl -s -o /dev/null http://app:8080/api/orders/$$RANDOM
+          curl -s -o /dev/null http://order-service:8080/api/checkout/SKU-100$$(( $$RANDOM % 3 + 1 ))
+          curl -s -o /dev/null http://order-service:8080/api/checkout/SKU-100$$(( $$RANDOM % 3 + 1 ))
+          [ $$(( $$RANDOM % 10 )) -eq 0 ] && curl -s -o /dev/null http://order-service:8080/api/checkout/SKU-0000
+          curl -s -o /dev/null http://order-service:8080/api/hello
+          curl -s -o /dev/null http://order-service:8080/api/slow
+          curl -s -o /dev/null http://order-service:8080/api/fail
+          curl -s -o /dev/null http://order-service:8080/api/orders/$$RANDOM
           sleep 2
         done
     depends_on:
-      - app
+      - order-service
 
 volumes:
   esdata:
+  pgdata:
